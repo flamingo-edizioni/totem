@@ -21,7 +21,7 @@ window.FLAMINGO_CONFIG = {
 
     // true durante le prove: se una scheda manca, nella box compare il motivo tecnico.
     // Rimettere false prima di installare il totem in negozio.
-    MOSTRA_ERRORI: true,
+    MOSTRA_ERRORI: false,
 
     // --- CERCAMI ---
     // Piccolo vantaggio, a parità di pertinenza, ai libri in negozio da più tempo
@@ -36,5 +36,11 @@ window.FLAMINGO_CONFIG = {
     // le tue ricerche?". Se nessuno tocca "Certamente!" entro il conto alla rovescia, la sessione si
     // cancella (anche I MIEI LIBRI) e il totem torna alla home, pronto per il cliente successivo.
     INATTIVITA_SECONDI: 60,
-    INATTIVITA_CONTO_ALLA_ROVESCIA: 10
+    INATTIVITA_CONTO_ALLA_ROVESCIA: 10,
+
+    // --- ORDINE AL BANCO ---
+    // Quando il cliente conferma "Prendiamo il volo", l'ordine (libri + sconti) parte per email.
+    // Incolla qui l'URL dell'app web di Google Apps Script (finisce con /exec): vedi apps-script/ordine-email.gs
+    // Se resta vuoto, il totem dice al cliente di rivolgersi alla cassa.
+    ORDINE_URL: "https://script.google.com/macros/s/AKfycbyHu8FyaVzWlbCL63L9WqyGZKTdloHAgQHu1KLHHv9QR4zq-MboK21JrIc4yU59kuJ-/exec"
 };

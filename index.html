@@ -975,7 +975,11 @@
 
             // --- TOTEM ---
             INATTIVITA_SECONDI: 60,          // senza tocchi per questo tempo compare l'avviso "Sei ancora qui…?"
-            INATTIVITA_CONTO_ALLA_ROVESCIA: 10   // secondi per rispondere "Certamente!" prima che la sessione si cancelli
+            INATTIVITA_CONTO_ALLA_ROVESCIA: 10,  // secondi per rispondere "Certamente!" prima che la sessione si cancelli
+
+            // --- ORDINE AL BANCO ---
+            ORDINE_URL: "",          // indirizzo dell'app web di Google Apps Script che invia l'email (vedi apps-script/ordine-email.gs)
+            ORDINE_TIMEOUT_MS: 20000
         }, window.FLAMINGO_CONFIG || {});
 
         const PIXEL_VUOTO = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
@@ -4525,16 +4529,60 @@
             setTimeout(() => { carrelloPaginaCorrente++; renderizzaCarrello(); }, 150);
         });
 
-        // "Prendiamo il volo": riepilogo dei libri, conferma che il banco è avvisato e ritorno automatico all'inizio
+        // --- INVIO DELL'ORDINE AL BANCO (email tramite Google Apps Script, vedi apps-script/ordine-email.gs) ---
+        // Codice breve e leggibile, da mostrare al cliente e da ritrovare nell'oggetto dell'email (es. 1217-1432-K7)
+        function creaCodiceOrdine() {
+            const d = new Date();
+            const due = (n) => String(n).padStart(2, '0');
+            const lettere = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+            const casuale = Array.from({ length: 2 }, () => lettere[Math.floor(Math.random() * lettere.length)]).join('');
+            return `${due(d.getMonth() + 1)}${due(d.getDate())}-${due(d.getHours())}${due(d.getMinutes())}-${casuale}`;
+        }
+
+        // Restituisce true solo se lo script ha confermato l'invio dell'email
+        async function inviaOrdineAlBanco(codice, libri) {
+            if (!CONFIG.ORDINE_URL) throw new Error('ORDINE_URL non impostato in config.js');
+            const ordine = {
+                codice,
+                data: new Date().toISOString(),
+                libri: libri.map((libro) => ({
+                    titolo: libro.titolo || '',
+                    autore: libro.autore || '',
+                    editore: libro.editore || '',
+                    isbn: libro.isbn || '',
+                    scaffale: libro.scaffale || '',
+                    sconto: libro.sconto ? SCONTO_PERCENTUALE : 0
+                }))
+            };
+            const controllo = new AbortController();
+            const timer = setTimeout(() => controllo.abort(), CONFIG.ORDINE_TIMEOUT_MS);
+            try {
+                // text/plain evita la richiesta preliminare CORS, che Apps Script non gestisce
+                const risposta = await fetch(CONFIG.ORDINE_URL, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+                    body: JSON.stringify(ordine),
+                    signal: controllo.signal
+                });
+                const esito = await risposta.json().catch(() => ({}));
+                if (!risposta.ok || !esito.ok) throw new Error(esito.errore || `HTTP ${risposta.status}`);
+                return true;
+            } finally { clearTimeout(timer); }
+        }
+
+        const SCONTO_PERCENTUALE = 50;
+        let ordineInInvio = false;
+
+        // "Prendiamo il volo": riepilogo dei libri, invio dell'ordine al banco e ritorno automatico all'inizio
         document.getElementById('btn-prendiamo-volo').addEventListener('click', async () => {
-            if (libriRiservati.length === 0) return;
+            if (libriRiservati.length === 0 || ordineInInvio) return;
             const numero = libriRiservati.length;
             const creaElenco = () => {
                 const elenco = document.createElement('ul');
                 elenco.className = 'dialogo-elenco';
                 libriRiservati.slice(0, 5).forEach((libro) => {
                     const voce = document.createElement('li');
-                    voce.textContent = `${libro.titolo} - ${primoAutore(libro.autore)}`;
+                    voce.textContent = `${libro.titolo} - ${primoAutore(libro.autore)}${libro.sconto ? ` · -${SCONTO_PERCENTUALE}%` : ''}`;
                     elenco.appendChild(voce);
                 });
                 if (numero > 5) {
@@ -4559,16 +4607,53 @@
             delete pulsanteSi.dataset.suono;
             if (!confermato) return;
 
-            // 2) ordine confermato: la scala riprende e arriva al climax
+            // 2) invio dell'email al banco (con "Riprova" se qualcosa va storto)
+            const codice = creaCodiceOrdine();
+            ordineInInvio = true;
+            let inviato = false;
+            try {
+                while (!inviato) {
+                    Dialogo.apri({ titolo: 'Stiamo avvisando il banco…', testo: 'Un attimo di pazienza, il tuo ordine sta volando!', conferma: 'Attendi…' });
+                    pulsanteSi.disabled = true;
+                    let motivo = '';
+                    try {
+                        inviato = await inviaOrdineAlBanco(codice, libriRiservati);
+                    } catch (errore) {
+                        motivo = errore.name === 'AbortError' ? 'tempo scaduto' : errore.message;
+                        console.warn('Invio ordine al banco non riuscito:', motivo);
+                    } finally {
+                        pulsanteSi.disabled = false;
+                    }
+                    if (inviato) break;
+                    const riprova = await Dialogo.conferma({
+                        titolo: 'Ops, il banco non ci ha sentito',
+                        testo: 'Non siamo riusciti a inviare il tuo ordine. Vuoi riprovare? Altrimenti mostra questo elenco alla cassa.'
+                            + (CONFIG.MOSTRA_ERRORI && motivo ? ` (${motivo})` : ''),
+                        contenuto: creaElenco(),
+                        annulla: 'Vado alla cassa',
+                        conferma: 'Riprova'
+                    });
+                    if (!riprova) {
+                        tornaAllaHome();
+                        return;
+                    }
+                }
+            } finally {
+                ordineInInvio = false;
+            }
+
+            // 3) ordine inviato: la scala riprende e arriva al climax
             Suoni.suona('climax');
             const contenuto = document.createElement('div');
             const elenco = creaElenco();
+            const codiceOrdine = document.createElement('p');
+            codiceOrdine.textContent = `Codice ordine: ${codice}`;
             const conto = document.createElement('p');
             conto.className = 'dialogo-conto-alla-rovescia';
             let secondi = 15;
             const aggiornaConto = () => { conto.textContent = `Il totem tornerà all'inizio tra ${secondi} secondi`; };
             aggiornaConto();
-            contenuto.append(elenco, conto);
+            contenuto.append(elenco, codiceOrdine, conto);
             const intervallo = setInterval(() => {
                 secondi -= 1;
                 aggiornaConto();
